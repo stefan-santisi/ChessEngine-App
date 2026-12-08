@@ -24,6 +24,8 @@ It is inspired by the freeCodeCamp article [Create a Self-Playing AI Chess Engin
   - Last-move highlight, plus check and game-over detection.
   - A panel with the AI's top 3 moves and their probabilities.
   - A temperature slider to make the AI more varied.
+- **Opponents and model vs model:** play against my model, Stockfish (1320 Elo) or a random mover, or watch any two of them play each other.
+- **Simulations:** play 50 (or up to 500) games between two players with colours swapped each game, and see wins, draws, losses and how the games ended.
 
 ## How it works
 
@@ -70,6 +72,8 @@ ChessEngine-App/
 │   └── smoke_test.py     # checks Stockfish is installed
 ├── web/
 │   ├── app.py            # Flask API
+│   ├── players.py        # the opponents (my model, Stockfish, random)
+│   ├── simulate.py       # runs many games in the background
 │   └── static/index.html # play UI
 └── README.md
 ```
@@ -115,6 +119,7 @@ Then open [http://127.0.0.1:5000](http://127.0.0.1:5000) and make your move.
 - **New game** starts with you as White. **Play as Black** flips the board, and the AI moves first.
 - **Undo** takes back your last move and the AI's reply.
 - **Temperature** 0 means the AI always plays its top move. Higher values make it sample more random moves.
+- Switch **Mode** to *Model vs model* to watch two players, or to simulate a batch of games.
 
 ## Results
 
@@ -122,7 +127,16 @@ Then open [http://127.0.0.1:5000](http://127.0.0.1:5000) and make your move.
 |---|---|---|---|
 | MLP v1 (hidden 1000, Adam, lr 1e-3) | 198,306 | 10.2% | 4 of 60 |
 
-Validation loss stopped improving after only a few epochs, which means the model starts overfitting early. More data and regularization are the next things to try. There is no automated benchmark against other engines yet.
+**Simulations** (50 games each, colours swapped every game, temperature 0.3):
+
+| Opponent | Wins | Draws | Losses | Score |
+|---|---|---|---|---|
+| Random mover | 3 | 43 | 4 | 49% |
+| Stockfish (1320 Elo) | 0 | 1 | 49 | 1% |
+
+Against the random mover, most games were drawn by threefold repetition or the move limit. The model plays sensible-looking moves but doesn't know how to finish a game.
+
+Validation loss stopped improving after only a few epochs, which means the model starts overfitting early. More data and regularization are the next things to try.
 
 ## What I learned
 
@@ -137,7 +151,7 @@ Validation loss stopped improving after only a few epochs, which means the model
 - [x] Flask API
 - [x] Browser play UI
 - [x] Play as Black, move list, undo
-- [ ] Add more models to the web app, so mine can be tested against other models
+- [x] Add more models to the web app (Stockfish, random mover), model vs model, and 50-game simulations
 - [ ] Train the current model more and improve it (more data, tuning, regularization)
 - [ ] Try a CNN, if it gives better results than the MLP
 - [ ] Shallow search on top of the network's top moves

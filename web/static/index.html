@@ -6,7 +6,8 @@
 <title>Play the Engine</title>
 <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
 <style>
-  :root { --bg: #1f2125; --panel: #2a2d33; --text: #e6e6e6; --muted: #9aa0a6; --accent: #7fb3ff; }
+  :root { --bg: #1f2125; --panel: #2a2d33; --text: #e6e6e6; --muted: #9aa0a6; --accent: #7fb3ff;
+          --win: #6fcf97; --draw: #c9c9c9; --loss: #ff7b7b; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
          background: var(--bg); color: var(--text); }
@@ -18,34 +19,59 @@
   #status.error { color: #ff6b6b; }
   #thinking { color: var(--accent); font-size: .95rem; visibility: hidden; margin-top: 4px; }
   #thinking.on { visibility: visible; }
-  #thinking::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px;
-                      border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%;
-                      animation: spin .8s linear infinite; vertical-align: -1px; }
+  .spinner::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px;
+                     border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%;
+                     animation: spin .8s linear infinite; vertical-align: -1px; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  aside { width: min(300px, 92vw); display: flex; flex-direction: column; gap: 16px; }
+  aside { width: min(340px, 92vw); display: flex; flex-direction: column; gap: 16px; }
   .panel { background: var(--panel); border-radius: 8px; padding: 14px; }
   .panel h2 { margin: 0 0 10px; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
   button { flex: 1; padding: 8px 10px; border: 0; border-radius: 6px; background: #3b4048; color: var(--text);
-           font-size: .95rem; cursor: pointer; }
+           font-size: .95rem; cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled) { background: #4a505a; }
+  button.primary { background: #3d5f8f; }
+  button.primary:hover:not(:disabled) { background: #4a71a8; }
   button:disabled { opacity: .45; cursor: default; }
-  label { display: flex; justify-content: space-between; font-size: .95rem; }
+  .field { display: grid; grid-template-columns: 5.5em 1fr; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .field label { color: var(--muted); font-size: .9rem; }
+  select, input[type=number] { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid #444a53;
+                               background: #1f2125; color: var(--text); font-size: .95rem; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: .9rem; margin-bottom: 10px; }
+  .slider-label { display: flex; justify-content: space-between; font-size: .95rem; }
   input[type=range] { width: 100%; margin-top: 8px; }
   .hint { color: var(--muted); font-size: .8rem; margin-top: 4px; }
-  #moves { max-height: 240px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: .95rem; }
+  .hidden { display: none !important; }
+  #moves { max-height: 200px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: .95rem; }
   #moves table { width: 100%; border-collapse: collapse; }
   #moves td { padding: 2px 4px; }
   #moves td.num { color: var(--muted); width: 2.5em; }
   #top-moves .row { display: grid; grid-template-columns: 4em 1fr 3.5em; align-items: center; gap: 8px; margin: 4px 0; }
-  #top-moves .bar { height: 8px; background: #3b4048; border-radius: 4px; overflow: hidden; }
-  #top-moves .bar span { display: block; height: 100%; background: var(--accent); }
+  .bar { height: 8px; background: #3b4048; border-radius: 4px; overflow: hidden; display: flex; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
   #top-moves .pct { text-align: right; color: var(--muted); font-size: .9rem; }
   #top-moves .san { font-family: ui-monospace, monospace; }
   #top-moves .row.played .san { color: var(--accent); font-weight: 700; }
   .empty { color: var(--muted); font-size: .9rem; }
   /* last-move highlight */
   #board .hl-last { box-shadow: inset 0 0 0 100px rgba(255, 214, 0, .38); }
+  /* simulation */
+  #sim-progress { margin: 10px 0 4px; }
+  #sim-progress-text { font-size: .85rem; color: var(--muted); }
+  .wdl { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; margin: 12px 0 6px; }
+  .wdl b { display: block; font-size: 1.6rem; }
+  .wdl .w b { color: var(--win); } .wdl .d b { color: var(--draw); } .wdl .l b { color: var(--loss); }
+  .wdl span { font-size: .8rem; color: var(--muted); }
+  .wdl-bar span.w { background: var(--win); } .wdl-bar span.d { background: var(--draw); } .wdl-bar span.l { background: var(--loss); }
+  .sim-headline { font-size: .95rem; }
+  table.split { width: 100%; border-collapse: collapse; font-size: .9rem; margin-top: 10px; }
+  table.split th, table.split td { padding: 3px 4px; text-align: center; }
+  table.split th { color: var(--muted); font-weight: 500; }
+  table.split td:first-child, table.split th:first-child { text-align: left; }
+  #sim-games { max-height: 180px; overflow-y: auto; font-size: .82rem; margin-top: 10px;
+               font-family: ui-monospace, monospace; }
+  #sim-games div { padding: 2px 0; border-bottom: 1px solid #33373e; }
+  #sim-games .w { color: var(--win); } #sim-games .d { color: var(--draw); } #sim-games .l { color: var(--loss); }
 </style>
 </head>
 <body>
@@ -53,24 +79,76 @@
   <div id="board-wrap">
     <div id="board"></div>
     <div id="status">White to move</div>
-    <div id="thinking">Thinking...</div>
+    <div id="thinking" class="spinner">Thinking...</div>
   </div>
   <aside>
     <div class="panel">
-      <div class="buttons">
-        <button id="new-game">New game</button>
-        <button id="play-black">Play as Black</button>
-        <button id="undo">Undo</button>
+      <div class="field">
+        <label for="mode">Mode</label>
+        <select id="mode">
+          <option value="play">Play myself</option>
+          <option value="watch">Model vs model</option>
+        </select>
+      </div>
+
+      <!-- Play myself -->
+      <div id="play-controls">
+        <div class="field">
+          <label for="opponent">Opponent</label>
+          <select id="opponent" class="player-select"></select>
+        </div>
+        <div class="buttons">
+          <button id="new-game">New game</button>
+          <button id="play-black">Play as Black</button>
+          <button id="undo">Undo</button>
+        </div>
+      </div>
+
+      <!-- Model vs model -->
+      <div id="watch-controls" class="hidden">
+        <div class="field">
+          <label for="white-player">White</label>
+          <select id="white-player" class="player-select"></select>
+        </div>
+        <div class="field">
+          <label for="black-player">Black</label>
+          <select id="black-player" class="player-select"></select>
+        </div>
+        <div class="buttons">
+          <button id="watch-start" class="primary">Watch a game</button>
+          <button id="watch-reset">Reset board</button>
+        </div>
       </div>
     </div>
+
     <div class="panel">
-      <label for="temperature"><span>Temperature</span><span id="temp-value">0.00</span></label>
+      <label class="slider-label" for="temperature"><span>Temperature (my model)</span><span id="temp-value">0.00</span></label>
       <input type="range" id="temperature" min="0" max="1" step="0.05" value="0">
-      <div class="hint">0 = always the top move, higher = more random</div>
+      <div class="hint">0 = always its top move, higher = more random. At 0, my model vs itself plays the same game every time.</div>
     </div>
+
+    <!-- Simulation (model vs model only) -->
+    <div class="panel hidden" id="sim-panel">
+      <h2>Simulate games</h2>
+      <div class="field">
+        <label for="sim-games-count">Games</label>
+        <input type="number" id="sim-games-count" min="1" max="500" value="50">
+      </div>
+      <label class="check"><input type="checkbox" id="sim-alternate" checked> Swap colours every game</label>
+      <div class="buttons">
+        <button id="sim-start" class="primary">Simulate 50 games</button>
+        <button id="sim-cancel" class="hidden">Cancel</button>
+      </div>
+      <div id="sim-output" class="hidden">
+        <div id="sim-progress" class="bar"><span style="width:0%"></span></div>
+        <div id="sim-progress-text"></div>
+        <div id="sim-results"></div>
+      </div>
+    </div>
+
     <div class="panel">
-      <h2>AI's top moves</h2>
-      <div id="top-moves"><div class="empty">No AI move yet.</div></div>
+      <h2>My model's top moves</h2>
+      <div id="top-moves"><div class="empty">My model hasn't moved yet.</div></div>
     </div>
     <div class="panel">
       <h2>Moves</h2>
@@ -84,14 +162,23 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script>
 (function () {
+  const WATCH_DELAY_MS = 500;      // pause between moves when watching
+  const POLL_MS = 500;             // how often to check simulation progress
+
   const game = new Chess();
-  let playerColor = 'w';
+  let mode = 'play';               // 'play' | 'watch'
+  let playerColor = 'w';           // play mode: the colour you play
   let thinking = false;
-  let gameId = 0;         // bumped on New game / Undo so stale AI replies are ignored
+  let watching = false;            // watch mode: is the game auto-playing?
+  let gameId = 0;                  // bumped on reset/undo so stale replies are ignored
   let errorMsg = null;
+  let players = [];                // from GET /players
+  let simJobId = null, simTimer = null;
+  let watchTimer = null;
 
   const $status = $('#status'), $thinking = $('#thinking'), $undo = $('#undo');
   const $temp = $('#temperature'), $tempValue = $('#temp-value');
+  const $opponent = $('#opponent'), $white = $('#white-player'), $black = $('#black-player');
 
   const board = Chessboard('board', {
     draggable: true,
@@ -102,10 +189,25 @@
     onSnapEnd: () => board.position(game.fen()),
   });
 
+  // ------------------------------------------------------------ helpers
+
+  function esc(s) { return $('<div>').text(s).html(); }
+  function labelOf(id) { const p = players.find(p => p.id === id); return p ? p.label : (id || '...'); }
+
+  // Who plays this colour? Returns {id, label} or null for "you".
+  function sideInfo(color) {
+    if (mode === 'play') {
+      if (color === playerColor) return null;
+      return { id: $opponent.val(), label: labelOf($opponent.val()) };
+    }
+    const id = color === 'w' ? $white.val() : $black.val();
+    return { id: id, label: labelOf(id) };
+  }
+
   // ------------------------------------------------------------ board handlers
 
   function onDragStart(source, piece) {
-    if (thinking || game.game_over()) return false;
+    if (mode !== 'play' || thinking || game.game_over()) return false;
     if (game.turn() !== playerColor) return false;
     if (piece.charAt(0) !== playerColor) return false;
   }
@@ -115,38 +217,41 @@
     if (move === null) return 'snapback';
     errorMsg = null;
     refresh(false);
-    requestAiMove();
+    requestMove($opponent.val());
   }
 
-  // ------------------------------------------------------------ AI
+  // ------------------------------------------------------------ engine moves
 
-  function requestAiMove() {
-    if (game.game_over()) return;
+  // Ask the server for `playerId`'s move in the current position, then play it.
+  function requestMove(playerId, onDone) {
+    if (game.game_over()) { if (onDone) onDone(); return; }
     const myId = gameId;
     setThinking(true);
     fetch('/move', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fen: game.fen(), temperature: parseFloat($temp.val()) }),
+      body: JSON.stringify({ fen: game.fen(), temperature: parseFloat($temp.val()), player: playerId }),
     })
       .then(r => r.json().then(data => {
         if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
         return data;
       }))
       .then(data => {
-        if (myId !== gameId) return;               // game was reset/undone meanwhile
+        if (myId !== gameId) return;               // board was reset/undone meanwhile
         if (data.move) {
           const m = { from: data.move.slice(0, 2), to: data.move.slice(2, 4) };
           if (data.move.length > 4) m.promotion = data.move[4];
           if (game.move(m) === null) throw new Error('Server returned an illegal move: ' + data.move);
         }
-        renderTopMoves(data.top_moves || [], data.move);
+        if (data.top_moves && data.top_moves.length) renderTopMoves(data.top_moves, data.move);
         setThinking(false);
         refresh(true);
+        if (onDone) onDone();
       })
       .catch(err => {
         if (myId !== gameId) return;
         setThinking(false);
+        stopWatching();
         errorMsg = 'Error: ' + err.message;
         refresh(true);
       });
@@ -155,16 +260,53 @@
   function setThinking(on) {
     thinking = on;
     $thinking.toggleClass('on', on);
-    $undo.prop('disabled', on);
+    updateButtons();
+  }
+
+  // ------------------------------------------------------------ watch mode
+
+  function watchStep() {
+    watchTimer = null;
+    if (mode !== 'watch' || !watching || thinking) return;
+    if (game.game_over()) { stopWatching(); return; }
+    const id = game.turn() === 'w' ? $white.val() : $black.val();
+    const myId = gameId;
+    requestMove(id, () => {
+      if (myId !== gameId) return;
+      clearTimeout(watchTimer);
+      watchTimer = setTimeout(watchStep, WATCH_DELAY_MS);
+    });
+  }
+
+  function startWatching() {
+    if (game.game_over()) resetBoard();
+    watching = true;
+    errorMsg = null;
+    updateButtons();
+    renderStatus();
+    if (!thinking && !watchTimer) watchStep();
+  }
+
+  function stopWatching() {
+    watching = false;
+    clearTimeout(watchTimer);
+    watchTimer = null;
+    updateButtons();
   }
 
   // ------------------------------------------------------------ UI
+
+  function updateButtons() {
+    $undo.prop('disabled', thinking);
+    $('#watch-start').text(watching ? 'Pause' : (game.history().length && !game.game_over() ? 'Resume' : 'Watch a game'));
+  }
 
   function refresh(updateBoard) {
     if (updateBoard) board.position(game.fen());
     highlightLastMove();
     renderMoves();
     renderStatus();
+    updateButtons();
   }
 
   function highlightLastMove() {
@@ -189,11 +331,11 @@
 
   function renderTopMoves(tops, played) {
     const $tm = $('#top-moves');
-    if (!tops.length) { $tm.html('<div class="empty">No AI move yet.</div>'); return; }
+    if (!tops.length) { $tm.html('<div class="empty">My model hasn\'t moved yet.</div>'); return; }
     $tm.html(tops.map(t => {
       const pct = (t.prob * 100).toFixed(1);
       return '<div class="row' + (t.uci === played ? ' played' : '') + '">' +
-             '<span class="san">' + t.san + '</span>' +
+             '<span class="san">' + esc(t.san) + '</span>' +
              '<div class="bar"><span style="width:' + pct + '%"></span></div>' +
              '<span class="pct">' + pct + '%</span></div>';
     }).join(''));
@@ -203,40 +345,49 @@
     $status.removeClass('over error');
     if (errorMsg) { $status.addClass('error').text(errorMsg); return; }
 
-    const side = game.turn() === 'w' ? 'White' : 'Black';
+    const nameOf = color => {
+      const side = color === 'w' ? 'White' : 'Black';
+      const info = sideInfo(color);
+      return side + ' (' + (info ? info.label : 'you') + ')';
+    };
     if (game.in_checkmate()) {
-      const winner = game.turn() === 'w' ? 'Black' : 'White';
-      const result = winner === 'White' ? '1-0' : '0-1';
-      const who = (winner[0].toLowerCase() === playerColor) ? 'You win!' : 'The AI wins.';
-      $status.addClass('over').text('Checkmate! ' + winner + ' wins (' + result + '). ' + who);
+      const winner = game.turn() === 'w' ? 'b' : 'w';
+      const result = winner === 'w' ? '1-0' : '0-1';
+      let text = 'Checkmate! ' + nameOf(winner) + ' wins (' + result + ').';
+      if (mode === 'play') text += winner === playerColor ? ' You win!' : '';
+      $status.addClass('over').text(text);
       return;
     }
     if (game.game_over()) {
-      let reason = 'Draw';
+      let reason = 'Draw by the 50-move rule';
       if (game.in_stalemate()) reason = 'Draw by stalemate';
       else if (game.in_threefold_repetition()) reason = 'Draw by threefold repetition';
       else if (game.insufficient_material()) reason = 'Draw by insufficient material';
-      else reason = 'Draw by the 50-move rule';
       $status.addClass('over').text(reason + ' (1/2-1/2)');
       return;
     }
-    let text = side + ' to move ' + (game.turn() === playerColor ? '(you)' : '(AI)');
+    let text = nameOf(game.turn()) + ' to move';
+    if (mode === 'watch' && !watching) text += game.history().length ? ' (paused)' : '';
     if (game.in_check()) text = 'Check! ' + text;
     $status.text(text);
   }
 
-  // ------------------------------------------------------------ buttons
+  // ------------------------------------------------------------ play-mode buttons
 
-  function newGame(color) {
+  function resetBoard() {
     gameId++;
     setThinking(false);
     errorMsg = null;
-    playerColor = color;
     game.reset();
-    board.orientation(color === 'w' ? 'white' : 'black');
     renderTopMoves([]);
     refresh(true);
-    if (color === 'b') requestAiMove();
+  }
+
+  function newGame(color) {
+    playerColor = color;
+    board.orientation(color === 'w' ? 'white' : 'black');
+    resetBoard();
+    if (color === 'b') requestMove($opponent.val());
   }
 
   $('#new-game').on('click', () => newGame('w'));
@@ -244,13 +395,13 @@
 
   $undo.on('click', () => {
     if (thinking) return;
-    // never undo the AI's opening move when playing Black
+    // never undo the opponent's opening move when playing Black
     const minPlies = playerColor === 'b' ? 1 : 0;
     let changed = false;
     while (game.history().length > minPlies) {
       const m = game.undo();
       changed = true;
-      if (m.color === playerColor) break;      // removed the AI's reply (if any) and my move
+      if (m.color === playerColor) break;      // removed the reply (if any) and my move
     }
     if (!changed) return;
     gameId++;
@@ -259,8 +410,139 @@
     refresh(true);
   });
 
+  // ------------------------------------------------------------ watch-mode buttons
+
+  $('#watch-start').on('click', () => (watching ? stopWatching() : startWatching()));
+  $('#watch-reset').on('click', () => { stopWatching(); resetBoard(); });
+
+  $('#mode').on('change', function () {
+    mode = this.value;
+    stopWatching();
+    $('#play-controls').toggleClass('hidden', mode !== 'play');
+    $('#watch-controls, #sim-panel').toggleClass('hidden', mode !== 'watch');
+    if (mode === 'play') {
+      newGame('w');
+    } else {
+      board.orientation('white');
+      resetBoard();
+    }
+  });
+
+  // changing a player mid-game takes effect from their next move
+  $('.player-select').on('change', () => renderStatus());
+
+  // ------------------------------------------------------------ simulation
+
+  $('#sim-games-count').on('input', function () {
+    $('#sim-start').text('Simulate ' + (parseInt(this.value, 10) || 0) + ' games');
+  });
+
+  $('#sim-start').on('click', () => {
+    const body = {
+      white: $white.val(), black: $black.val(),
+      games: parseInt($('#sim-games-count').val(), 10),
+      temperature: parseFloat($temp.val()),
+      alternate: $('#sim-alternate').is(':checked'),
+    };
+    $('#sim-start').prop('disabled', true);
+    fetch('/simulate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(r => r.json().then(data => { if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status)); return data; }))
+      .then(job => {
+        simJobId = job.id;
+        $('#sim-cancel').removeClass('hidden');
+        $('#sim-output').removeClass('hidden');
+        renderSim(job);
+        simTimer = setInterval(pollSim, POLL_MS);
+      })
+      .catch(err => {
+        $('#sim-start').prop('disabled', false);
+        $('#sim-output').removeClass('hidden');
+        $('#sim-results').html('<div class="empty" style="color:var(--loss)">' + esc(err.message) + '</div>');
+      });
+  });
+
+  $('#sim-cancel').on('click', () => {
+    if (simJobId) fetch('/simulate/' + simJobId + '/cancel', { method: 'POST' });
+  });
+
+  function pollSim() {
+    if (!simJobId) return;
+    fetch('/simulate/' + simJobId)
+      .then(r => r.json())
+      .then(job => {
+        renderSim(job);
+        if (job.status !== 'running') {
+          clearInterval(simTimer);
+          simJobId = null;
+          $('#sim-start').prop('disabled', false);
+          $('#sim-cancel').addClass('hidden');
+        }
+      })
+      .catch(() => {});                           // keep polling through hiccups
+  }
+
+  function renderSim(job) {
+    const pct = job.total ? (100 * job.done / job.total) : 0;
+    $('#sim-progress span').css('width', pct + '%');
+    let progress = job.done + ' / ' + job.total + ' games · ' + job.elapsed + 's';
+    if (job.status === 'running') progress = '<span class="spinner"></span>' + progress;
+    if (job.status === 'cancelled') progress += ' · cancelled';
+    if (job.status === 'done') progress += ' · finished';
+    $('#sim-progress-text').html(progress);
+
+    if (job.status === 'error') {
+      $('#sim-results').html('<div class="empty" style="color:var(--loss)">Error: ' + esc(job.error) + '</div>');
+      return;
+    }
+    const s = job.summary, n = job.done;
+    if (!n) { $('#sim-results').html(''); return; }
+
+    const A = esc(job.a.label), B = esc(job.b.label);
+    const row = (name, t) => '<tr><td>' + name + '</td><td>' + t.wins + '</td><td>' + t.draws + '</td><td>' + t.losses + '</td></tr>';
+    const endings = Object.entries(s.terminations).sort((x, y) => y[1] - x[1])
+      .map(([k, v]) => esc(k) + ' ' + v).join(' · ');
+    const games = job.games.map(g => {
+      const cls = g.a_score === 1 ? 'w' : g.a_score === 0 ? 'l' : 'd';
+      return '<div>#' + g.game + ' ' + esc(labelOf(g.white)) + ' – ' + esc(labelOf(g.black)) +
+             ' <span class="' + cls + '">' + g.result + '</span> ' + esc(g.termination) + ', ' + Math.ceil(g.plies / 2) + ' moves</div>';
+    }).join('');
+
+    $('#sim-results').html(
+      '<div class="sim-headline" style="margin-top:12px"><b>' + A + '</b> vs <b>' + B + '</b>' +
+        (job.alternate ? '' : ' (' + A + ' always White)') + '</div>' +
+      '<div class="wdl">' +
+        '<div class="w"><b>' + s.wins + '</b><span>' + A + ' wins</span></div>' +
+        '<div class="d"><b>' + s.draws + '</b><span>draws</span></div>' +
+        '<div class="l"><b>' + s.losses + '</b><span>' + B + ' wins</span></div>' +
+      '</div>' +
+      '<div class="bar wdl-bar"><span class="w" style="width:' + (100 * s.wins / n) + '%"></span>' +
+        '<span class="d" style="width:' + (100 * s.draws / n) + '%"></span>' +
+        '<span class="l" style="width:' + (100 * s.losses / n) + '%"></span></div>' +
+      '<div class="hint">' + A + ' scored ' + s.score_pct + '% · average game ' + s.avg_moves + ' moves</div>' +
+      '<table class="split"><tr><th>' + A + '</th><th>W</th><th>D</th><th>L</th></tr>' +
+        row('as White', s.a_as_white) + row('as Black', s.a_as_black) + '</table>' +
+      '<div class="hint" style="margin-top:8px">Endings: ' + endings + '</div>' +
+      '<div id="sim-games">' + games + '</div>'
+    );
+  }
+
+  // ------------------------------------------------------------ startup
+
   $temp.on('input', () => $tempValue.text(parseFloat($temp.val()).toFixed(2)));
   $(window).on('resize', () => { board.resize(); highlightLastMove(); });
+
+  fetch('/players')
+    .then(r => r.json())
+    .then(list => {
+      players = list;
+      const options = list.map(p => '<option value="' + esc(p.id) + '"' + (p.available ? '' : ' disabled') + '>' +
+                                    esc(p.label) + (p.available ? '' : ' (not installed)') + '</option>').join('');
+      $('.player-select').html(options);
+      $opponent.val('mlp'); $white.val('mlp');
+      $black.val(list.some(p => p.id === 'random') ? 'random' : 'mlp');
+      refresh(true);
+    })
+    .catch(() => { errorMsg = 'Could not load the list of players from the server.'; refresh(true); });
 
   refresh(true);
 })();
