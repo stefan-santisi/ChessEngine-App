@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play the Engine</title>
+<link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+<style>
+  :root { --bg: #1f2125; --panel: #2a2d33; --text: #e6e6e6; --muted: #9aa0a6; --accent: #7fb3ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  main { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; padding: 24px; }
+  #board-wrap { width: min(560px, 92vw); }
+  #board { width: 100%; }
+  #status { margin-top: 12px; font-size: 1.15rem; font-weight: 600; min-height: 1.5em; }
+  #status.over { color: #ffd166; }
+  #status.error { color: #ff6b6b; }
+  #thinking { color: var(--accent); font-size: .95rem; visibility: hidden; margin-top: 4px; }
+  #thinking.on { visibility: visible; }
+  #thinking::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px;
+                      border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%;
+                      animation: spin .8s linear infinite; vertical-align: -1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  aside { width: min(300px, 92vw); display: flex; flex-direction: column; gap: 16px; }
+  .panel { background: var(--panel); border-radius: 8px; padding: 14px; }
+  .panel h2 { margin: 0 0 10px; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { flex: 1; padding: 8px 10px; border: 0; border-radius: 6px; background: #3b4048; color: var(--text);
+           font-size: .95rem; cursor: pointer; }
+  button:hover:not(:disabled) { background: #4a505a; }
+  button:disabled { opacity: .45; cursor: default; }
+  label { display: flex; justify-content: space-between; font-size: .95rem; }
+  input[type=range] { width: 100%; margin-top: 8px; }
+  .hint { color: var(--muted); font-size: .8rem; margin-top: 4px; }
+  #moves { max-height: 240px; overflow-y: auto; font-family: ui-monospace, monospace; font-size: .95rem; }
+  #moves table { width: 100%; border-collapse: collapse; }
+  #moves td { padding: 2px 4px; }
+  #moves td.num { color: var(--muted); width: 2.5em; }
+  #top-moves .row { display: grid; grid-template-columns: 4em 1fr 3.5em; align-items: center; gap: 8px; margin: 4px 0; }
+  #top-moves .bar { height: 8px; background: #3b4048; border-radius: 4px; overflow: hidden; }
+  #top-moves .bar span { display: block; height: 100%; background: var(--accent); }
+  #top-moves .pct { text-align: right; color: var(--muted); font-size: .9rem; }
+  #top-moves .san { font-family: ui-monospace, monospace; }
+  #top-moves .row.played .san { color: var(--accent); font-weight: 700; }
+  .empty { color: var(--muted); font-size: .9rem; }
+  /* last-move highlight */
+  #board .hl-last { box-shadow: inset 0 0 0 100px rgba(255, 214, 0, .38); }
+</style>
+</head>
+<body>
+<main>
+  <div id="board-wrap">
+    <div id="board"></div>
+    <div id="status">White to move</div>
+    <div id="thinking">Thinking...</div>
+  </div>
+  <aside>
+    <div class="panel">
+      <div class="buttons">
+        <button id="new-game">New game</button>
+        <button id="play-black">Play as Black</button>
+        <button id="undo">Undo</button>
+      </div>
+    </div>
+    <div class="panel">
+      <label for="temperature"><span>Temperature</span><span id="temp-value">0.00</span></label>
+      <input type="range" id="temperature" min="0" max="1" step="0.05" value="0">
+      <div class="hint">0 = always the top move, higher = more random</div>
+    </div>
+    <div class="panel">
+      <h2>AI's top moves</h2>
+      <div id="top-moves"><div class="empty">No AI move yet.</div></div>
+    </div>
+    <div class="panel">
+      <h2>Moves</h2>
+      <div id="moves"><div class="empty">No moves yet.</div></div>
+    </div>
+  </aside>
+</main>
+
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<script>
+(function () {
+  const game = new Chess();
+  let playerColor = 'w';
+  let thinking = false;
+  let gameId = 0;         // bumped on New game / Undo so stale AI replies are ignored
+  let errorMsg = null;
+
+  const $status = $('#status'), $thinking = $('#thinking'), $undo = $('#undo');
+  const $temp = $('#temperature'), $tempValue = $('#temp-value');
+
+  const board = Chessboard('board', {
+    draggable: true,
+    position: 'start',
+    pieceTheme: 'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png',
+    onDragStart: onDragStart,
+    onDrop: onDrop,
+    onSnapEnd: () => board.position(game.fen()),
+  });
+
+  // ------------------------------------------------------------ board handlers
+
+  function onDragStart(source, piece) {
+    if (thinking || game.game_over()) return false;
+    if (game.turn() !== playerColor) return false;
+    if (piece.charAt(0) !== playerColor) return false;
+  }
+
+  function onDrop(source, target) {
+    const move = game.move({ from: source, to: target, promotion: 'q' });
+    if (move === null) return 'snapback';
+    errorMsg = null;
+    refresh(false);
+    requestAiMove();
+  }
+
+  // ------------------------------------------------------------ AI
+
+  function requestAiMove() {
+    if (game.game_over()) return;
+    const myId = gameId;
+    setThinking(true);
+    fetch('/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fen: game.fen(), temperature: parseFloat($temp.val()) }),
+    })
+      .then(r => r.json().then(data => {
+        if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+        return data;
+      }))
+      .then(data => {
+        if (myId !== gameId) return;               // game was reset/undone meanwhile
+        if (data.move) {
+          const m = { from: data.move.slice(0, 2), to: data.move.slice(2, 4) };
+          if (data.move.length > 4) m.promotion = data.move[4];
+          if (game.move(m) === null) throw new Error('Server returned an illegal move: ' + data.move);
+        }
+        renderTopMoves(data.top_moves || [], data.move);
+        setThinking(false);
+        refresh(true);
+      })
+      .catch(err => {
+        if (myId !== gameId) return;
+        setThinking(false);
+        errorMsg = 'Error: ' + err.message;
+        refresh(true);
+      });
+  }
+
+  function setThinking(on) {
+    thinking = on;
+    $thinking.toggleClass('on', on);
+    $undo.prop('disabled', on);
+  }
+
+  // ------------------------------------------------------------ UI
+
+  function refresh(updateBoard) {
+    if (updateBoard) board.position(game.fen());
+    highlightLastMove();
+    renderMoves();
+    renderStatus();
+  }
+
+  function highlightLastMove() {
+    $('#board .hl-last').removeClass('hl-last');
+    const hist = game.history({ verbose: true });
+    if (!hist.length) return;
+    const last = hist[hist.length - 1];
+    $('#board .square-' + last.from + ', #board .square-' + last.to).addClass('hl-last');
+  }
+
+  function renderMoves() {
+    const hist = game.history();
+    const $moves = $('#moves');
+    if (!hist.length) { $moves.html('<div class="empty">No moves yet.</div>'); return; }
+    let html = '<table>';
+    for (let i = 0; i < hist.length; i += 2) {
+      html += '<tr><td class="num">' + (i / 2 + 1) + '.</td><td>' + hist[i] + '</td><td>' + (hist[i + 1] || '') + '</td></tr>';
+    }
+    $moves.html(html + '</table>');
+    $moves.scrollTop($moves[0].scrollHeight);
+  }
+
+  function renderTopMoves(tops, played) {
+    const $tm = $('#top-moves');
+    if (!tops.length) { $tm.html('<div class="empty">No AI move yet.</div>'); return; }
+    $tm.html(tops.map(t => {
+      const pct = (t.prob * 100).toFixed(1);
+      return '<div class="row' + (t.uci === played ? ' played' : '') + '">' +
+             '<span class="san">' + t.san + '</span>' +
+             '<div class="bar"><span style="width:' + pct + '%"></span></div>' +
+             '<span class="pct">' + pct + '%</span></div>';
+    }).join(''));
+  }
+
+  function renderStatus() {
+    $status.removeClass('over error');
+    if (errorMsg) { $status.addClass('error').text(errorMsg); return; }
+
+    const side = game.turn() === 'w' ? 'White' : 'Black';
+    if (game.in_checkmate()) {
+      const winner = game.turn() === 'w' ? 'Black' : 'White';
+      const result = winner === 'White' ? '1-0' : '0-1';
+      const who = (winner[0].toLowerCase() === playerColor) ? 'You win!' : 'The AI wins.';
+      $status.addClass('over').text('Checkmate! ' + winner + ' wins (' + result + '). ' + who);
+      return;
+    }
+    if (game.game_over()) {
+      let reason = 'Draw';
+      if (game.in_stalemate()) reason = 'Draw by stalemate';
+      else if (game.in_threefold_repetition()) reason = 'Draw by threefold repetition';
+      else if (game.insufficient_material()) reason = 'Draw by insufficient material';
+      else reason = 'Draw by the 50-move rule';
+      $status.addClass('over').text(reason + ' (1/2-1/2)');
+      return;
+    }
+    let text = side + ' to move ' + (game.turn() === playerColor ? '(you)' : '(AI)');
+    if (game.in_check()) text = 'Check! ' + text;
+    $status.text(text);
+  }
+
+  // ------------------------------------------------------------ buttons
+
+  function newGame(color) {
+    gameId++;
+    setThinking(false);
+    errorMsg = null;
+    playerColor = color;
+    game.reset();
+    board.orientation(color === 'w' ? 'white' : 'black');
+    renderTopMoves([]);
+    refresh(true);
+    if (color === 'b') requestAiMove();
+  }
+
+  $('#new-game').on('click', () => newGame('w'));
+  $('#play-black').on('click', () => newGame('b'));
+
+  $undo.on('click', () => {
+    if (thinking) return;
+    // never undo the AI's opening move when playing Black
+    const minPlies = playerColor === 'b' ? 1 : 0;
+    let changed = false;
+    while (game.history().length > minPlies) {
+      const m = game.undo();
+      changed = true;
+      if (m.color === playerColor) break;      // removed the AI's reply (if any) and my move
+    }
+    if (!changed) return;
+    gameId++;
+    errorMsg = null;
+    renderTopMoves([]);
+    refresh(true);
+  });
+
+  $temp.on('input', () => $tempValue.text(parseFloat($temp.val()).toFixed(2)));
+  $(window).on('resize', () => { board.resize(); highlightLastMove(); });
+
+  refresh(true);
+})();
+</script>
+</body>
+</html>

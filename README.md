@@ -2,7 +2,7 @@
 
 A chess engine powered by a neural network that learned to play by **imitating Stockfish**, plus a browser app where you can play against it.
 
-> **Status:** 🚧 In progress. The model and UI are being built from scratch.
+> **Status:** ✅ v1 complete. The model trains end to end and you can play it in your browser. Improvements are on the roadmap.
 
 ---
 
@@ -18,8 +18,12 @@ It is inspired by the freeCodeCamp article [Create a Self-Playing AI Chess Engin
 
 - **Self-generated training data:** Stockfish self-play games, with some randomness so games aren't repeated.
 - **Neural network move prediction:** a PyTorch model that scores all 4,672 possible chess moves and picks the best legal one.
-- **Play in your browser:** drag-and-drop board with move validation, check and game-over detection, and a new game button.
-- **Benchmarking:** automated matches against Stockfish and a random-move player to measure strength.
+- **Play in your browser:**
+  - Drag-and-drop board that only allows legal moves.
+  - Play as White or Black, undo, and a move list.
+  - Last-move highlight, plus check and game-over detection.
+  - A panel with the AI's top 3 moves and their probabilities.
+  - A temperature slider to make the AI more varied.
 
 ## How it works
 
@@ -63,11 +67,10 @@ ChessEngine-App/
 │   ├── model.py          # neural network
 │   ├── train.py          # training loop
 │   ├── engine.py         # load model, pick moves
-│   └── evaluate.py       # matches vs Stockfish / random
+│   └── smoke_test.py     # checks Stockfish is installed
 ├── web/
 │   ├── app.py            # Flask API
 │   └── static/index.html # play UI
-├── requirements.txt
 └── README.md
 ```
 
@@ -76,57 +79,67 @@ ChessEngine-App/
 ### Prerequisites
 
 - Python 3.10 or newer
-- [Stockfish](https://stockfishchess.org/download/) installed (`brew install stockfish` on macOS, `sudo apt install stockfish` on Ubuntu)
+- [Stockfish](https://stockfishchess.org/download/) installed (`brew install stockfish` on macOS, `sudo apt install stockfish` on Ubuntu/Mint)
 
 ### Install
 
 ```bash
 git clone https://github.com/stefan-santisi/ChessEngine-App.git
 cd ChessEngine-App
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install chess stockfish torch numpy flask tensorboard tqdm
 ```
 
-Set the path to your Stockfish program in `src/config.py`.
+`STOCKFISH_PATH` in `src/config.py` defaults to `/usr/games/stockfish`. Change it if your Stockfish is installed somewhere else.
 
 ### Train your own model
 
 ```bash
-python src/generate_data.py --games 2000   # 1. generate self-play games
-python src/build_dataset.py                # 2. encode them
-python src/train.py                        # 3. train (saves models/best.pt)
-python src/evaluate.py                     # 4. benchmark it
+python3 src/generate_data.py --games 2000 --workers 4   # 1. generate self-play games (--depth sets Stockfish's strength)
+python3 src/build_dataset.py                            # 2. encode them
+python3 src/train.py                                    # 3. train (saves models/best.pt)
 ```
 
-Watch training live with `tensorboard --logdir runs`.
+Watch training live with `tensorboard --logdir runs`. Check the engine with `python3 src/engine.py`, which plays one full game against itself.
 
 ### Play against it
 
 ```bash
-python web/app.py
+source .venv/bin/activate
+python3 web/app.py
 ```
 
-Then open [http://localhost:5000](http://localhost:5000) and make your move.
+Then open [http://127.0.0.1:5000](http://127.0.0.1:5000) and make your move.
+
+- **New game** starts with you as White. **Play as Black** flips the board, and the AI moves first.
+- **Undo** takes back your last move and the AI's reply.
+- **Temperature** 0 means the AI always plays its top move. Higher values make it sample more random moves.
 
 ## Results
 
-| Model | Training positions | Val. accuracy | vs Random | vs Stockfish (skill 0) |
-|---|---|---|---|---|
-| MLP v1 | – | – | – | – |
+| Model | Training positions | Val. accuracy | Best epoch |
+|---|---|---|---|
+| MLP v1 (hidden 1000, Adam, lr 1e-3) | 198,306 | 10.2% | 4 of 60 |
 
-*Win / draw / loss over 20 games. To be filled in as models are trained.*
+Validation loss stopped improving after only a few epochs, which means the model starts overfitting early. More data and regularization are the next things to try. There is no automated benchmark against other engines yet.
+
+## What I learned
+
+- **Training & overfitting:** training loss kept going down while validation accuracy stopped improving after a few epochs. Saving the best checkpoint and stopping early matter more than training for many epochs. About 10% accuracy sounds low, but it is already enough to produce plausible opening moves.
+- **Serving a model:** wrapping a PyTorch model in a Flask API and connecting it to a browser UI. Small details matter: the model is loaded once at startup, and since the API only receives a FEN (no move history), the browser has to track repetitions itself.
 
 ## Roadmap
 
-- [ ] Data generation with Stockfish self-play
-- [ ] Board and move encoding
-- [ ] Train the baseline MLP
-- [ ] Evaluation against Stockfish and a random player
-- [ ] Flask API
-- [ ] Browser play UI
-- [ ] Play as Black, move list, undo
-- [ ] CNN model and larger dataset
+- [x] Data generation with Stockfish self-play
+- [x] Board and move encoding
+- [x] Train the baseline MLP
+- [x] Flask API
+- [x] Browser play UI
+- [x] Play as Black, move list, undo
+- [ ] Add more models to the web app, so mine can be tested against other models
+- [ ] Train the current model more and improve it (more data, tuning, regularization)
+- [ ] Try a CNN, if it gives better results than the MLP
 - [ ] Shallow search on top of the network's top moves
 
 ## Acknowledgements
