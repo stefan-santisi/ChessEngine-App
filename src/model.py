@@ -35,6 +35,49 @@ class ChessModel(nn.Module):
         """Probabilities for every move (rows sum to 1)."""
         self.eval()
         return torch.softmax(self.forward(x), dim=1)
+    
+
+
+class ResidualBlock(nn.Module):
+    """Two 3x3 convolutions; the input is added back at the end."""
+    def __init__(self, channels):
+        super().__init__()
+        self.conv1 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
+        self.bn1 = nn.BatchNorm2d(channels)
+        self.conv2 = nn.Conv2d(channels, channels, 3, padding=1, bias=False)
+        self.bn2 = nn.BatchNorm2d(channels)
+
+    def forward(self, x):
+        out = torch.relu(self.bn1(self.conv1(x)))
+        out = self.bn2(self.conv2(out))
+        return torch.relu(out + x)
+
+
+
+class ChessCNN(nn.Module):
+    def __init__(self, channels=64, blocks=6):
+        super().__init__()
+        self.stem = nn.Sequential(
+            nn.Conv2d(14, channels, 3, padding=1, bias=False),
+            nn.BatchNorm2d(channels), nn.ReLU())
+        self.body = nn.Sequential(*[ResidualBlock(channels) for _ in range(blocks)])
+        self.head = nn.Sequential(
+            nn.Conv2d(channels, 32, 1), nn.ReLU(), nn.Flatten(),
+            nn.Linear(32 * 64, NUM_MOVES))
+
+    def forward(self, x):
+        x = x.float().view(-1, 14, 8, 8)      # 896 numbers -> 14 planes of 8x8
+        return self.head(self.body(self.stem(x)))
+
+    @torch.no_grad()
+    def predict_probs(self, x):
+        self.eval()
+        return torch.softmax(self.forward(x), dim=1)
+
+def build_model(arch="mlp", **kwargs):
+    if arch == "cnn":
+        return ChessCNN(channels=kwargs.get("channels", 64), blocks=kwargs.get("blocks", 6))
+    return ChessModel(hidden=kwargs.get("hidden", 1000), dropout=kwargs.get("dropout", 0.0))
 
 
 if __name__ == "__main__":
@@ -48,3 +91,7 @@ if __name__ == "__main__":
     print(f"Output shape: {tuple(out.shape)}")
     print(f"Parameters:   {params:,}")
     print("Model OK")
+    cnn = ChessCNN()
+    assert cnn(batch).shape == (4, NUM_MOVES)
+    print(f"CNN parameters: {sum(p.numel() for p in cnn.parameters()):,}")
+    print("CNN OK")

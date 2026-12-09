@@ -1,17 +1,4 @@
-"""Phase 6: train the model on the encoded dataset.
-
-Reads   data/encoded/train_X.npy, train_y.npy, val_X.npy, val_y.npy
-Writes  models/best.pt     - the best model so far (lowest validation loss, across all runs)
-        models/best.json   - its validation loss and accuracy (like the article's bestModel.txt)
-        runs/<timestamp>/  - TensorBoard logs
-
-Usage:
-    python3 src/train.py                          # defaults: 60 epochs, batch 256, Adam
-    python3 src/train.py --epochs 30 --dropout 0.2
-    python3 src/train.py --optimizer sgd --lr 0.001 --batch-size 4   # the article's exact settings
-
-Watch it live in a second terminal:  tensorboard --logdir runs
-"""
+"""Train the model. Works with the old Stockfish data and the packed Lichess data."""
 import argparse
 import json
 import time
@@ -24,27 +11,27 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 from torch.utils.tensorboard import SummaryWriter
 
-from model import ChessModel
+from model import build_model
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data" / "encoded"
-MODEL_DIR = ROOT / "models"
-RUNS_DIR = ROOT / "runs"
 
-
-def load_split(name):
-    X = torch.from_numpy(np.load(DATA_DIR / f"{name}_X.npy")).float()
-    y = torch.from_numpy(np.load(DATA_DIR / f"{name}_y.npy")).long()
+def load_split(data_dir, name):
+    X = torch.from_numpy(np.load(data_dir / f"{name}_X.npy"))   # stays uint8 (small)
+    y = torch.from_numpy(np.load(data_dir / f"{name}_y.npy")).long()
     return TensorDataset(X, y)
 
+def to_input(X):
+    """Packed boards (112 bytes) -> 896 zeros and ones. Unpacked data passes through."""
+    if X.shape[1] == 112:
+        X = torch.from_numpy(np.unpackbits(X.numpy(), axis=1))
+    return X.float()
 
 def evaluate(model, loader, loss_fn, device):
-    """Average loss and top-1 accuracy (how often the model picks Stockfish's move)."""
     model.eval()
     total_loss, correct, count = 0.0, 0, 0
     with torch.no_grad():
         for X, y in loader:
-            X, y = X.to(device), y.to(device)
+            X, y = to_input(X).to(device), y.to(device)
             out = model(X)
             total_loss += loss_fn(out, y).item() * len(y)
             correct += (out.argmax(dim=1) == y).sum().item()
@@ -52,93 +39,84 @@ def evaluate(model, loader, loss_fn, device):
     return total_loss / count, correct / count
 
 
-def previous_best_loss():
-    info = MODEL_DIR / "best.json"
-    if info.exists():
-        return json.loads(info.read_text())["val_loss"]
-    return float("inf")
-
-
 def main():
-    p = argparse.ArgumentParser(description="Train the chess model")
+    p = argparse.ArgumentParser()
+    p.add_argument("--data-dir", default="data/encoded")
+    p.add_argument("--arch", choices=["mlp", "cnn"], default="mlp")
+    p.add_argument("--out", default="models/best.pt")
     p.add_argument("--epochs", type=int, default=60)
     p.add_argument("--batch-size", type=int, default=256)
     p.add_argument("--lr", type=float, default=1e-3)
-    p.add_argument("--optimizer", choices=["adam", "sgd"], default="adam")
+    p.add_argument("--weight-decay", type=float, default=1e-4)
+    p.add_argument("--channels", type=int, default=64)
+    p.add_argument("--blocks", type=int, default=6)
+    p.add_argument("--hidden", type=int, default=1000)
     p.add_argument("--dropout", type=float, default=0.0)
-    p.add_argument("--hidden", type=int, default=1000, help="size of the hidden layers")
-    p.add_argument("--patience", type=int, default=10,
-                   help="stop if validation loss hasn't improved for this many epochs (0 = never stop early)")
+    p.add_argument("--patience", type=int, default=3)
     args = p.parse_args()
 
+    data_dir = ROOT / args.data_dir
+    out_path = ROOT / args.out
+    info_path = out_path.with_suffix(".json")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    print(f"Device: {device}")
-
-    train_ds, val_ds = load_split("train"), load_split("val")
-    print(f"Training positions: {len(train_ds):,}   Validation positions: {len(val_ds):,}")
+    train_ds, val_ds = load_split(data_dir, "train"), load_split(data_dir, "val")
+    print(f"Device: {device}   train: {len(train_ds):,}   val: {len(val_ds):,}")
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=1024, shuffle=False)
+    val_loader = DataLoader(val_ds, batch_size=2048)
 
-    model = ChessModel(hidden=args.hidden, dropout=args.dropout).to(device)
+    model_args = {"arch": args.arch, "channels": args.channels, "blocks": args.blocks,
+                  "hidden": args.hidden, "dropout": args.dropout}
+    model = build_model(**model_args).to(device)
+    print(f"Model: {args.arch}, {sum(p.numel() for p in model.parameters()):,} parameters")
+
     loss_fn = nn.CrossEntropyLoss()
-    if args.optimizer == "adam":
-        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
-    else:
-        optimizer = torch.optim.SGD(model.parameters(), lr=args.lr, momentum=0.9)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
 
-    MODEL_DIR.mkdir(exist_ok=True)
-    writer = SummaryWriter(RUNS_DIR / datetime.now().strftime("%Y%m%d-%H%M%S"))
-    best_this_run = float("inf")
-    best_ever = previous_best_loss()
-    epochs_without_improvement = 0
+    best = json.loads(info_path.read_text())["val_loss"] if info_path.exists() else float("inf")
+    writer = SummaryWriter(ROOT / "runs" / f"{args.arch}-{datetime.now():%Y%m%d-%H%M%S}")
+    bad_epochs = 0
+
 
     for epoch in range(1, args.epochs + 1):
         start = time.time()
         model.train()
-        running_loss, seen = 0.0, 0
+        running, seen = 0.0, 0
         for X, y in train_loader:
-            X, y = X.to(device), y.to(device)
+            X, y = to_input(X).to(device), y.to(device)
             optimizer.zero_grad()
             loss = loss_fn(model(X), y)
             loss.backward()
             optimizer.step()
-            running_loss += loss.item() * len(y)
+            running += loss.item() * len(y)
             seen += len(y)
-        train_loss = running_loss / seen
+        scheduler.step()
+        train_loss = running / seen
         val_loss, val_acc = evaluate(model, val_loader, loss_fn, device)
-
         writer.add_scalar("loss/train", train_loss, epoch)
         writer.add_scalar("loss/val", val_loss, epoch)
         writer.add_scalar("accuracy/val", val_acc, epoch)
 
         note = ""
-        if val_loss < best_this_run:
-            best_this_run = val_loss
-            epochs_without_improvement = 0
-            if val_loss < best_ever:
-                best_ever = val_loss
-                torch.save({"state_dict": model.state_dict(),
-                            "hidden": args.hidden,
-                            "dropout": args.dropout}, MODEL_DIR / "best.pt")
-                (MODEL_DIR / "best.json").write_text(json.dumps(
-                    {"val_loss": val_loss, "val_accuracy": val_acc, "epoch": epoch,
-                     "train_positions": len(train_ds), "args": vars(args),
-                     "saved_at": datetime.now().isoformat(timespec="seconds")}, indent=2))
-                note = "  <- saved models/best.pt"
+        if val_loss < best:
+            best, bad_epochs = val_loss, 0
+            torch.save({"state_dict": model.state_dict(), **model_args}, out_path)
+            info_path.write_text(json.dumps({"val_loss": val_loss, "val_accuracy": val_acc,
+                                             "epoch": epoch, "args": vars(args)}, indent=2))
+            note = f"  <- saved {args.out}"
         else:
-            epochs_without_improvement += 1
-
-        print(f"Epoch {epoch:3d}/{args.epochs}  train loss {train_loss:.3f}  "
-              f"val loss {val_loss:.3f}  val acc {val_acc:6.1%}  ({time.time() - start:.1f}s){note}")
-
-        if args.patience and epochs_without_improvement >= args.patience:
-            print(f"Validation loss hasn't improved for {args.patience} epochs - stopping early.")
+            bad_epochs += 1
+        print(f"Epoch {epoch:2d}/{args.epochs}  train {train_loss:.3f}  val {val_loss:.3f}  "
+              f"acc {val_acc:6.1%}  ({time.time() - start:.0f}s){note}")
+        if args.patience and bad_epochs >= args.patience:
+            print("No improvement - stopping early.")
             break
-
     writer.close()
-    print(f"\nBest validation loss this run: {best_this_run:.3f}")
-    print(f"Best validation loss ever:     {best_ever:.3f}  (models/best.pt)")
 
 
 if __name__ == "__main__":
     main()
+
+

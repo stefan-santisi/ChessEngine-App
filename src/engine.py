@@ -12,9 +12,9 @@ import numpy as np
 import torch
 
 from encoding import decode_move, encode_board, legal_move_mask
-from model import ChessModel
+from model import build_model
 
-MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "best.pt"
+MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "lichess_cnn.pt"
 
 _model = None
 
@@ -26,7 +26,7 @@ def load_model(path=MODEL_PATH):
         if not Path(path).exists():
             raise FileNotFoundError(f"No model at {path}. Run train.py first.")
         checkpoint = torch.load(path, map_location="cpu")
-        _model = ChessModel(hidden=checkpoint["hidden"])
+        _model = build_model(**{k: v for k, v in checkpoint.items() if k != "state_dict"})
         _model.load_state_dict(checkpoint["state_dict"])
         _model.eval()
     return _model
